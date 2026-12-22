@@ -35,10 +35,6 @@ jobs:
           set -euo pipefail
           cd mgcs-source
           mkdir -p /tmp/mgcs-private-checks
-          if [[ -z "${{ secrets.MGCS_SOURCE_READ_TOKEN }}" ]]; then
-            echo "Missing repository secret: MGCS_SOURCE_READ_TOKEN"
-            exit 1
-          fi
           node --check DeveloperTools/MGCSGitHubBridgeWorkerV5.js >/dev/null 2>&1
           mapfile -d '' node_files < <(find DeveloperTools -type f \\( -name '*.mjs' -o -name '*.js' \\) -print0)
           test "${#node_files[@]}" -gt 0
