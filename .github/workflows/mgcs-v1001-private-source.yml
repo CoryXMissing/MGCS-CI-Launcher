@@ -1,0 +1,91 @@
+name: MGCS V100.1 Private Source Regression
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mgcs-v1001-private-regression
+  cancel-in-progress: false
+
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out private MGCS development branch
+        uses: actions/checkout@v4
+        with:
+          repository: CoryXMissing/-MGCS-Survival-Game
+          ref: v100.1-development
+          token: ${{ secrets.MGCS_SOURCE_READ_TOKEN }}
+          persist-credentials: false
+          path: mgcs-source
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Validate source and run regression suite
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd mgcs-source
+          mkdir -p /tmp/mgcs-private-checks
+          if [[ -z "${{ secrets.MGCS_SOURCE_READ_TOKEN }}" ]]; then
+            echo "Missing repository secret: MGCS_SOURCE_READ_TOKEN"
+            exit 1
+          fi
+          node --check DeveloperTools/MGCSGitHubBridgeWorkerV5.js >/dev/null 2>&1
+          mapfile -d '' node_files < <(find DeveloperTools -type f \\( -name '*.mjs' -o -name '*.js' \\) -print0)
+          test "${#node_files[@]}" -gt 0
+          for file in "${node_files[@]}"; do
+            node --check "$file" >/dev/null 2>&1
+          done
+          echo "PASS: Worker and Node.js syntax"
+          node --test DeveloperTools/WorkerTests/*.test.mjs DeveloperTools/Backend/V1/*.test.mjs DeveloperTools/V100.1/*.test.mjs >/tmp/mgcs-private-checks/node-tests.log 2>&1
+          echo "PASS: Node.js regression tests"
+          python DeveloperTools/Backend/V1/schema.sqlite.test.py >/tmp/mgcs-private-checks/sqlite-schema.log 2>&1
+          echo "PASS: SQLite schema test"
+
+      - name: Download and verify pinned Luau compiler
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd mgcs-source
+          curl -fsSL -o /tmp/luau-0.751-ubuntu.zip https://github.com/luau-lang/luau/releases/download/0.751/luau-ubuntu.zip
+          echo "5078ded062b0fbc9a9250974b4bcaa6cd10886c24ca4cefa75ef6ab6bd4af1e9  /tmp/luau-0.751-ubuntu.zip" | sha256sum -c - >/dev/null
+          mkdir -p /tmp/luau
+          unzip -q /tmp/luau-0.751-ubuntu.zip -d /tmp/luau
+          chmod +x /tmp/luau/luau-compile
+          mapfile -d '' lua_files < <(find DeveloperTools -type f -name '*.lua' -print0)
+          test "${#lua_files[@]}" -gt 0
+          for file in "${lua_files[@]}"; do
+            /tmp/luau/luau-compile "$file" >/dev/null 2>&1
+          done
+          echo "PASS: Luau compilation"
+
+      - name: Download and verify pinned Rojo
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd mgcs-source
+          curl -fsSL -o /tmp/rojo-7.8.1-linux-x86_64.zip https://github.com/rojo-rbx/rojo/releases/download/v7.8.1/rojo-7.8.1-linux-x86_64.zip
+          echo "4d451aa970f3c5f2bd28382fab7998c4e4e15c2090ba5dbd59b807d6eeacd863  /tmp/rojo-7.8.1-linux-x86_64.zip" | sha256sum -c - >/dev/null
+          mkdir -p /tmp/rojo
+          unzip -q /tmp/rojo-7.8.1-linux-x86_64.zip -d /tmp/rojo
+          chmod +x /tmp/rojo/rojo
+          /tmp/rojo/rojo build MGCSBridgeV100_1.project.json --output /tmp/MGCSBridgeV100_1.rbxm >/dev/null 2>&1
+          /tmp/rojo/rojo build MGCSBridgeV100_1.project.json --output /tmp/MGCSBridgeV100_1.rbxmx >/dev/null 2>&1
+          test -s /tmp/MGCSBridgeV100_1.rbxm
+          test -s /tmp/MGCSBridgeV100_1.rbxmx
+          for expected in MGCSBridgeImporterV100_1 BridgeModules MGCSVersionParser_V100_1 MGCSCompatibilityEngine_V100_1 MGCSUnifiedSyncPlanner_V100_1 MGCS_AIGameTester_V100_1 MGCSGameTestPlanningAdapter_V100_1 MGCSGameTestRepairPlanner_V100_1 MGCS_MockWorldPreview_V100_1 MGCSTestRunV100_1 MGCSMockPreviewV100_1 MGCSRepositoryAuditPanel_V100_1 MGCSDevelopmentStudioHub_V100_1 MGCSDevelopmentStudioV100_1 RunContext; do
+            grep -q "$expected" /tmp/MGCSBridgeV100_1.rbxmx
+          done
+          echo "PASS: Rojo plugin builds and package-content checks"
+
+      - name: Confirm no public artifacts are published
+        run: echo "PASS: Build outputs remain on the temporary runner; no source, logs, or packages are uploaded."
